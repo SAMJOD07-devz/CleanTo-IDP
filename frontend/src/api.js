@@ -1,26 +1,60 @@
 /**
- * CleanTO - Frontend API Service (30% Milestone)
- * ==============================================
+ * CleanTO - Frontend API Service (Phase 3)
+ * ========================================
  * Role: Frontend & Blockchain Engineer
  *
- * Interface Contract (30% Milestone):
+ * Interface Contract (Phase 2 + Phase 3 Extensions):
  * - POST /submit (multipart/form-data: `before`, `after`, optional `user_id`)
- *   Returns: {
- *     "submission_id": string,
- *     "verdict": "pass" | "fail_duplicate" | "fail_location_mismatch" | "flagged_review" | "approved_by_validator",
- *     "similarity_score": number,
- *     "cleanup_score": number,
- *     "tx_hash": string | null,
- *     "reward_amount": number | null
- *   }
- * - GET /submissions/{id} - Returns submission details + cleanup_score
+ *   Returns: { submission_id, verdict, similarity_score, cleanup_score, before_cid, after_cid, tx_hash, reward_amount }
+ * - GET /submissions/{id} - Returns submission details + cleanup_score + CIDs
  * - GET /submissions - Returns list of recent submissions
- * - GET /validator/queue - Returns { count, queue: [...] } submissions with verdict "flagged_review"
- * - POST /validator/review - Body: { "submission_id": string, "decision": "approve" | "reject" }
+ * - GET /validator/queue - Returns { count, queue: [...] } with `assigned_validators` & `votes`
+ * - POST /validator/review - Body: { submission_id, decision, validator_id } -> adds `consensus_status`
  * - GET /users/{id}/balance - Returns { balance, cleanup_count, user_id }
+ * - GET /redeem/offers - Returns [{ offer_id, partner_name, cleanup_cost, category }]
+ * - POST /redeem - Body: { user_id, offer_id } -> Returns { success, new_balance }
  */
 
 export const BACKEND_URL = "http://localhost:5000";
+export const IPFS_GATEWAY = "https://ipfs.io/ipfs";
+
+/**
+ * Resolve an image reference (IPFS CID, ipfs:// URI, full URL, or legacy local path) to a displayable URL.
+ * @param {string|null|undefined} ref
+ * @param {string} [fallbackUrl]
+ * @returns {string}
+ */
+export function resolveImageUrl(ref, fallbackUrl = "") {
+  if (!ref || typeof ref !== "string") return fallbackUrl;
+  const trimmed = ref.trim();
+  if (!trimmed) return fallbackUrl;
+
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return trimmed;
+  }
+
+  if (trimmed.startsWith("ipfs://")) {
+    const cid = trimmed.slice("ipfs://".length).replace(/^ipfs\//, "");
+    return `${IPFS_GATEWAY}/${cid}`;
+  }
+
+  // Raw CIDv0 (Qm..., 46 chars) or CIDv1 (bafy.../bafk...)
+  if (/^(Qm[1-9A-HJ-NP-Za-km-z]{44}|baf[a-z2-7]{20,})(\/.*)?$/.test(trimmed)) {
+    return `${IPFS_GATEWAY}/${trimmed}`;
+  }
+
+  if (trimmed.startsWith("/")) {
+    return `${BACKEND_URL}${trimmed}`;
+  }
+
+  const filename = trimmed.split(/[\/\\]/).pop();
+  return `${BACKEND_URL}/uploads/${filename}`;
+}
 
 // Fallback queue items for offline testing if backend is not running
 const FALLBACK_QUEUE = [
@@ -28,25 +62,35 @@ const FALLBACK_QUEUE = [
     submission_id: "sub_flagged_101",
     user_id: "usr_demo",
     verdict: "flagged_review",
+    consensus_status: "pending",
+    assigned_validators: ["val_alpha", "val_beta", "val_gamma"],
+    votes: [{ validator_id: "val_beta", decision: "approve" }],
     similarity_score: 64.2,
     cleanup_score: 38.5,
     location: "Riverbank Sector 4 (12.9716° N, 79.1585° E)",
     created_at: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
+    before_cid: "",
+    after_cid: "",
     before_path: "https://images.unsplash.com/photo-1618477461853-cf6ed80faba5?auto=format&fit=crop&w=600&q=80",
     after_path: "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=600&q=80",
-    flag_reason: "Borderline spatial similarity (64.2%) — potential angle variance requires peer verification.",
+    flag_reason: "Borderline spatial similarity (64.2%) — potential angle variance requires DPoS peer verification.",
   },
   {
     submission_id: "sub_flagged_102",
     user_id: "usr_ecowarrior",
     verdict: "flagged_review",
+    consensus_status: "pending",
+    assigned_validators: ["val_alpha", "val_beta", "val_gamma"],
+    votes: [],
     similarity_score: 58.7,
     cleanup_score: 42.0,
     location: "North Commons Promenade (12.9722° N, 79.1592° E)",
     created_at: new Date(Date.now() - 1000 * 60 * 85).toISOString(),
+    before_cid: "",
+    after_cid: "",
     before_path: "https://images.unsplash.com/photo-1530587191325-3db32d826c18?auto=format&fit=crop&w=600&q=80",
     after_path: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=600&q=80",
-    flag_reason: "Low residual clutter change (cleanup_score 42.0%) — manual confirmation needed.",
+    flag_reason: "Low residual clutter change (cleanup_score 42.0%) — multi-validator confirmation needed.",
   },
 ];
 
@@ -146,9 +190,10 @@ export async function getValidatorQueue() {
  * Submit validator decision: POST /validator/review
  * @param {string} submissionId
  * @param {'approve'|'reject'} decision
- * @returns {Promise<{submission_id: string, status: string, verdict: string, tx_hash?: string, reward_amount?: number}>}
+ * @param {string} [validatorId='val_alpha']
+ * @returns {Promise<{submission_id: string, status: string, verdict: string, consensus_status?: string, tx_hash?: string, reward_amount?: number}>}
  */
-export async function submitValidatorReview(submissionId, decision) {
+export async function submitValidatorReview(submissionId, decision, validatorId = "val_alpha") {
   try {
     const response = await fetch(`${BACKEND_URL}/validator/review`, {
       method: "POST",
@@ -156,11 +201,18 @@ export async function submitValidatorReview(submissionId, decision) {
       body: JSON.stringify({
         submission_id: submissionId,
         decision: decision, // 'approve' | 'reject'
+        validator_id: validatorId,
       }),
     });
 
     if (!response.ok) {
-      throw new Error(`Review submit returned ${response.status}`);
+      const errText = await response.text();
+      let errMsg = `Review submit returned ${response.status}`;
+      try {
+        const parsed = JSON.parse(errText);
+        errMsg = parsed.error || parsed.message || errMsg;
+      } catch {}
+      throw new Error(errMsg);
     }
 
     return await response.json();
@@ -168,7 +220,9 @@ export async function submitValidatorReview(submissionId, decision) {
     console.warn("[CleanTO API] POST /validator/review offline fallback:", err.message);
     return {
       submission_id: submissionId,
+      validator_id: validatorId,
       verdict: decision === "approve" ? "approved_by_validator" : "rejected_by_validator",
+      consensus_status: "pending",
       decision,
       status: "recorded",
       _offline_fallback: true,
@@ -245,4 +299,40 @@ export async function getSubmission(submissionId) {
     throw new Error(`Failed to fetch submission ${submissionId}: ${response.statusText}`);
   }
   return await response.json();
+}
+
+/**
+ * Fetch partner redemption offers: GET /redeem/offers
+ * Returns array of { offer_id, partner_name, cleanup_cost, category, title?, description? }
+ */
+export async function getRedeemOffers() {
+  const response = await fetch(`${BACKEND_URL}/redeem/offers`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch offers: ${response.status}`);
+  }
+  const data = await response.json();
+  return Array.isArray(data) ? data : data.offers || [];
+}
+
+/**
+ * Redeem CleanTO balance for an offer: POST /redeem
+ * @param {string} userId
+ * @param {string} offerId
+ * @returns {Promise<{success: boolean, new_balance: number, error?: string}>}
+ */
+export async function redeemOffer(userId = "usr_demo", offerId) {
+  const response = await fetch(`${BACKEND_URL}/redeem`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      user_id: userId,
+      offer_id: offerId,
+    }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || data.message || `Redemption failed (${response.status})`);
+  }
+  return data;
 }

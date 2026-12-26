@@ -17,25 +17,20 @@ import {
   Sparkles
 } from "lucide-react";
 import { toast } from "sonner";
-import { getValidatorQueue, submitValidatorReview, BACKEND_URL } from "../api";
+import { getValidatorQueue, submitValidatorReview, resolveImageUrl } from "../api";
 
-function resolveImageUrl(path, fallbackUrl) {
-  if (!path) return fallbackUrl;
-  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:") || path.startsWith("blob:")) {
-    return path;
-  }
-  if (path.startsWith("/")) {
-    return `${BACKEND_URL}${path}`;
-  }
-  const filename = path.split(/[\/\\]/).pop();
-  return `${BACKEND_URL}/uploads/${filename}`;
-}
+const CONSENSUS_STYLES = {
+  pending: "bg-[#FEF3C7] text-[#B45309] border-[#B45309]/30",
+  approved: "bg-[#F0F2EB] text-[#4D5737] border-[#66724B]/30",
+  rejected: "bg-[#FDF2F0] text-[#B91C1C] border-[#B91C1C]/30",
+};
 
 export default function ValidatorPage() {
   const [queue, setQueue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionInProgress, setActionInProgress] = useState({});
   const [activeCategory, setActiveCategory] = useState("All");
+  const [activeValidator, setActiveValidator] = useState("val_alpha");
 
   const categories = ["All", "Borderline Location", "Low Delta", "Unresolved"];
 
@@ -69,45 +64,48 @@ export default function ValidatorPage() {
     return true;
   });
 
-  // REAL ACTION: Wire Approve to POST /validator/review
-  const handleApprove = async (item) => {
+  // REAL ACTION: Wire Approve/Reject to POST /validator/review with validator_id
+  const handleVote = async (item, decision) => {
     const subId = item.submission_id || item.id;
-    setActionInProgress((prev) => ({ ...prev, [subId]: "approving" }));
+    setActionInProgress((prev) => ({ ...prev, [subId]: decision === "approve" ? "approving" : "rejecting" }));
 
     try {
-      const result = await submitValidatorReview(subId, "approve");
-      setQueue((prev) => prev.filter((q) => (q.submission_id || q.id) !== subId));
-      
-      const reward = result.reward_amount || Math.floor(Number(item.cleanup_score || 50));
-      toast.success("Submission Approved & Co-Signed", {
-        description: `Verified ${subId}. Awarded ${reward} CleanTO. ${result.tx_hash ? `Tx: ${result.tx_hash.substring(0, 16)}...` : "Recorded on ledger."}`,
-      });
-      console.log("[Validator Desk] Approved submission:", subId, result);
+      const result = await submitValidatorReview(subId, decision, activeValidator);
+      const consensusStatus = result.consensus_status || (decision === "approve" ? "approved" : "rejected");
+
+      if (consensusStatus === "approved" || consensusStatus === "rejected") {
+        setQueue((prev) => prev.filter((q) => (q.submission_id || q.id) !== subId));
+        if (consensusStatus === "approved") {
+          const reward = result.reward_amount || Math.floor(Number(item.cleanup_score || 50));
+          toast.success("Consensus Reached: Approved", {
+            description: `Verified ${subId}. Awarded ${reward} CleanTO. ${result.tx_hash ? `Tx: ${result.tx_hash.substring(0, 16)}...` : "Recorded on-chain."}`,
+          });
+        } else {
+          toast.error("Consensus Reached: Rejected", {
+            description: `Submission ${subId} rejected by validator majority. No reward issued.`,
+          });
+        }
+      } else {
+        // Update local votes and consensus status while still pending
+        setQueue((prev) =>
+          prev.map((q) => {
+            if ((q.submission_id || q.id) !== subId) return q;
+            const existingVotes = Array.isArray(q.votes) ? q.votes : [];
+            const filtered = existingVotes.filter((v) => v.validator_id !== activeValidator);
+            return {
+              ...q,
+              consensus_status: "pending",
+              votes: [...filtered, { validator_id: activeValidator, decision }],
+            };
+          })
+        );
+        toast.info("Validator Vote Recorded (Consensus Pending)", {
+          description: `Vote "${decision}" recorded for ${activeValidator} on ${subId}. Awaiting remaining validators.`,
+        });
+      }
     } catch (err) {
-      toast.error("Approval transaction failed", {
+      toast.error("Validator vote failed", {
         description: err.message || "Failed to record validator decision.",
-      });
-    } finally {
-      setActionInProgress((prev) => ({ ...prev, [subId]: null }));
-    }
-  };
-
-  // REAL ACTION: Wire Reject to POST /validator/review
-  const handleReject = async (item) => {
-    const subId = item.submission_id || item.id;
-    setActionInProgress((prev) => ({ ...prev, [subId]: "rejecting" }));
-
-    try {
-      const result = await submitValidatorReview(subId, "reject");
-      setQueue((prev) => prev.filter((q) => (q.submission_id || q.id) !== subId));
-
-      toast.error("Submission Flagged as Rejected", {
-        description: `Submission ${subId} marked as rejected. No reward will be issued.`,
-      });
-      console.log("[Validator Desk] Rejected submission:", subId, result);
-    } catch (err) {
-      toast.error("Rejection recording failed", {
-        description: err.message,
       });
     } finally {
       setActionInProgress((prev) => ({ ...prev, [subId]: null }));
@@ -122,18 +120,34 @@ export default function ValidatorPage() {
         <div>
           <div className="font-mono text-xs font-bold uppercase tracking-wider text-[#4D5737] mb-1 flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-[#66724B]" />
-            Consensus Layer &middot; Single-Reviewer Inspection Desk
+            DPoS Consensus Layer &middot; Multi-Validator Inspection Desk
           </div>
           <h1 className="text-3xl font-extrabold text-[#171717] tracking-tight font-sans">
             Validator Inspection Desk
           </h1>
           <p className="text-xs text-[#525252]">
-            Human review queue for submissions flagged as borderline (spatial similarity or cleanup impact score) by the neural filter.
+            Multi-validator DPoS review queue for borderline submissions. Consensus requires majority agreement among assigned validators.
           </p>
         </div>
 
-        {/* Status / Refresh Bar */}
-        <div className="flex items-center gap-4">
+        {/* Status / Validator Selector / Refresh Bar */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="p-2 bg-white border border-[#D9DCE1] rounded-sm font-mono text-xs">
+            <label htmlFor="validator-select" className="text-[10px] text-[#737373] uppercase block">
+              Acting Validator
+            </label>
+            <select
+              id="validator-select"
+              value={activeValidator}
+              onChange={(e) => setActiveValidator(e.target.value)}
+              className="bg-transparent font-bold text-[#171717] focus:outline-none text-xs"
+            >
+              <option value="val_alpha">val_alpha</option>
+              <option value="val_beta">val_beta</option>
+              <option value="val_gamma">val_gamma</option>
+            </select>
+          </div>
+
           <button
             type="button"
             onClick={fetchQueue}
@@ -200,13 +214,20 @@ export default function ValidatorPage() {
             const isRejecting = actionInProgress[subId] === "rejecting";
 
             const beforeImg = resolveImageUrl(
-              item.before_path || item.beforeThumb,
+              item.before_cid || item.before_path || item.beforeThumb,
               "https://images.unsplash.com/photo-1618477461853-cf6ed80faba5?auto=format&fit=crop&w=600&q=80"
             );
             const afterImg = resolveImageUrl(
-              item.after_path || item.afterThumb,
+              item.after_cid || item.after_path || item.afterThumb,
               "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=600&q=80"
             );
+
+            const assignedValidators = Array.isArray(item.assigned_validators) && item.assigned_validators.length > 0
+              ? item.assigned_validators
+              : ["val_alpha", "val_beta", "val_gamma"];
+            const votes = Array.isArray(item.votes) ? item.votes : [];
+            const consensusStatus = (item.consensus_status || "pending").toLowerCase();
+            const currentValidatorVote = votes.find((v) => v.validator_id === activeValidator)?.decision;
 
             const simScore = typeof item.similarity_score === "number"
               ? (item.similarity_score <= 1.0 ? item.similarity_score * 100 : item.similarity_score).toFixed(1)
@@ -249,10 +270,54 @@ export default function ValidatorPage() {
                     </div>
                   </div>
 
-                  <div className="font-mono text-xs">
-                    <span className="px-2.5 py-1 rounded-sm bg-[#ECE9E2] text-[#171717] font-bold">
-                      Awaiting Single Reviewer Determination
+                  <div className="font-mono text-xs flex items-center gap-2">
+                    <span
+                      className={`px-2.5 py-1 rounded-sm border font-bold uppercase ${
+                        CONSENSUS_STYLES[consensusStatus] || CONSENSUS_STYLES.pending
+                      }`}
+                    >
+                      Consensus: {consensusStatus} ({votes.length}/{assignedValidators.length} votes)
                     </span>
+                  </div>
+                </div>
+
+                {/* Multi-Validator Assignment & Individual Votes Panel */}
+                <div className="p-3.5 bg-[#F7F5F0] border border-[#D9DCE1] rounded-sm space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-mono uppercase font-bold text-[#525252]">
+                    <span>Assigned DPoS Validators &amp; Individual Votes</span>
+                    <span>Quorum: {Math.floor(assignedValidators.length / 2) + 1} of {assignedValidators.length}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {assignedValidators.map((valId) => {
+                      const voteObj = votes.find((v) => v.validator_id === valId);
+                      const decision = voteObj?.decision;
+                      const isMe = valId === activeValidator;
+                      return (
+                        <div
+                          key={valId}
+                          className={`px-3 py-2 rounded-sm border font-mono text-xs flex items-center justify-between ${
+                            isMe ? "border-[#171717] bg-white" : "border-[#D9DCE1] bg-white/70"
+                          }`}
+                        >
+                          <span className="font-bold text-[#171717] truncate">
+                            {valId}{isMe ? " (you)" : ""}
+                          </span>
+                          {decision === "approve" ? (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-[#F0F2EB] text-[#4D5737]">
+                              Approve
+                            </span>
+                          ) : decision === "reject" ? (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-[#FDF2F0] text-[#B91C1C]">
+                              Reject
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-[#ECE9E2] text-[#737373]">
+                              Pending
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -261,7 +326,9 @@ export default function ValidatorPage() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[10px] font-mono uppercase font-bold text-[#737373]">
                       <span>Before Cleanup Evidence</span>
-                      <span>Site Debris</span>
+                      <span className="truncate max-w-[180px]" title={item.before_cid || "Local"}>
+                        {item.before_cid ? `IPFS: ${item.before_cid.slice(0, 12)}...` : "Site Debris"}
+                      </span>
                     </div>
                     <div className="h-60 border border-[#D9DCE1] rounded-sm overflow-hidden bg-[#ECE9E2]">
                       <img src={beforeImg} alt="Before" className="w-full h-full object-cover" />
@@ -271,7 +338,9 @@ export default function ValidatorPage() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[10px] font-mono uppercase font-bold text-[#737373]">
                       <span>After Cleanup Evidence</span>
-                      <span>Remediated</span>
+                      <span className="truncate max-w-[180px]" title={item.after_cid || "Local"}>
+                        {item.after_cid ? `IPFS: ${item.after_cid.slice(0, 12)}...` : "Remediated"}
+                      </span>
                     </div>
                     <div className="h-60 border border-[#D9DCE1] rounded-sm overflow-hidden bg-[#ECE9E2]">
                       <img src={afterImg} alt="After" className="w-full h-full object-cover" />
@@ -307,35 +376,43 @@ export default function ValidatorPage() {
                   </span>
                 </div>
 
-                {/* Real Action Buttons: Approve, Reject */}
-                <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-[#D9DCE1]">
-                  <button
-                    type="button"
-                    disabled={isApproving || isRejecting}
-                    onClick={() => handleReject(item)}
-                    className="px-5 py-2.5 border border-[#B91C1C] text-[#B91C1C] hover:bg-[#FDF2F0] text-xs font-bold uppercase tracking-wider rounded-sm transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    {isRejecting ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <X className="w-4 h-4" />
-                    )}
-                    <span>Reject Submission</span>
-                  </button>
+                {/* Real Action Buttons: Vote Approve / Vote Reject */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#D9DCE1]">
+                  <span className="font-mono text-[11px] text-[#737373]">
+                    {currentValidatorVote
+                      ? `Your current vote (${activeValidator}): ${currentValidatorVote.toUpperCase()}`
+                      : `Casting vote as ${activeValidator}`}
+                  </span>
 
-                  <button
-                    type="button"
-                    disabled={isApproving || isRejecting}
-                    onClick={() => handleApprove(item)}
-                    className="px-6 py-2.5 bg-[#4D5737] hover:bg-[#3D452B] text-white text-xs font-bold uppercase tracking-wider rounded-sm transition-colors shadow-sm flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    {isApproving ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-4 h-4" />
-                    )}
-                    <span>Approve &amp; Mint Reward</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={isApproving || isRejecting}
+                      onClick={() => handleVote(item, "reject")}
+                      className="px-5 py-2.5 border border-[#B91C1C] text-[#B91C1C] hover:bg-[#FDF2F0] text-xs font-bold uppercase tracking-wider rounded-sm transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      {isRejecting ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <X className="w-4 h-4" />
+                      )}
+                      <span>Vote Reject</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isApproving || isRejecting}
+                      onClick={() => handleVote(item, "approve")}
+                      className="px-6 py-2.5 bg-[#4D5737] hover:bg-[#3D452B] text-white text-xs font-bold uppercase tracking-wider rounded-sm transition-colors shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      {isApproving ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Check className="w-4 h-4" />
+                      )}
+                      <span>Vote Approve</span>
+                    </button>
+                  </div>
                 </div>
 
               </div>

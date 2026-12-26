@@ -1,13 +1,27 @@
-# CleanTO — Permissioned Blockchain & Ledger Layer (PRD v1.0 Aligned)
+# CleanTO — Permissioned Blockchain & Ledger Layer (30% Milestone → Phase 3)
 
-> **Role Responsibility:** Engineer B (Frontend & Blockchain)  
+> **Role Responsibility:** Frontend & Blockchain Engineer  
 > **Project:** CleanTO Ecosystem — AI-Powered Waste Cleanup Verification and Blockchain Reward System  
 > **Team:** Saumya GauravKumar Pandya (25BCE5069), Vaibhav Bisaria (25BCE1975), Harshit Mishra (25BCE5013)  
-> **Integration Partners:** Engineer A (Backend Submission & Staking Orchestrator), Engineer C (AI Verification Service)
+> **Guide:** Prof. Geetha S. (SCOPE)
 
 ---
 
-## 1. Overview & PRD Alignment
+## 0. Current Implementation (30% Milestone) vs. Phase 3 Plan
+
+### Live Today (30% Milestone)
+- **Contracts (`contracts/`):** `CleanTOReward.sol` and `CleanTORewards.sol` deployed on a local Hardhat testnet with `recordCleanup(address user, uint256 score)` and balance view functions (`getBalance` / `balanceOf`).
+- **Contract Microservice (`scripts/contract_service.js`):** Node.js HTTP service running on port `8546` (`node scripts/contract_service.js serve 8546`) wired to the Flask backend via `blockchain_bridge.py`.
+- **Tests & Demo:** `test/CleanTORewards.test.js` and `scripts/demo.js`.
+
+### Planned for Phase 3 (DPoS Extension)
+- Extend the smart contract with `stake()`, `slash()`, and multi-validator consensus recording (or keep consensus aggregation off-chain in the backend and record the final outcome + stake/slash state changes on-chain).
+- Support internal slashing calls (`POST /blockchain/slash`) triggered by the backend when an approved submission is later proven fraudulent.
+- See [PHASE3_INTEGRATION_PLAN.md](file:///docs/PHASE3_INTEGRATION_PLAN.md) and [PHASE3_WORK_DISTRIBUTION.md](file:///docs/PHASE3_WORK_DISTRIBUTION.md).
+
+---
+
+## 1. Target PRD Architecture & Alignment
 
 CleanTO implements an immutable, auditable, and decentralized consensus layer to solve voluntary cleanup verification fraud without relying on volatile public crypto networks.
 
@@ -67,9 +81,9 @@ struct ValidatorStake {
 
 ---
 
-## 4. Smart Contract Architecture (Solidity / EVM)
+## 4. Target Smart Contract Architecture (PRD v1.0)
 
-The blockchain layer comprises two coordinated smart contracts:
+*Note: Currently implemented in `CleanTOReward.sol` / `CleanTORewards.sol` with `scripts/contract_service.js`. The full two-contract split below represents the target PRD design:*
 
 ```text
 blockchain/

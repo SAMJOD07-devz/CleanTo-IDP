@@ -1,6 +1,8 @@
-# CleanTO Backend (30% Milestone)
+# CleanTO Backend (30% Milestone → Phase 3)
 
 Flask REST API and persistence layer connecting the AI verification pipeline, SQLite database, human validator workflow, and local smart contract ledger.
+
+> **Phase 3 Planning:** See [PHASE3_INTEGRATION_PLAN.md](file:///docs/PHASE3_INTEGRATION_PLAN.md) and [PHASE3_WORK_DISTRIBUTION.md](file:///docs/PHASE3_WORK_DISTRIBUTION.md) for upcoming DPoS, IPFS, GPS, and Redemption changes.
 
 ---
 
@@ -90,3 +92,18 @@ python dev_test.py balance usr_demo
   * `reward_amount` (REAL)
   * `created_at` (TIMESTAMP)
   * `updated_at` (TIMESTAMP)
+
+---
+
+## 7. Phase 3 Planned Extensions
+
+The Phase 2/30% endpoints above remain backward-compatible and are extended in Phase 3 with:
+
+| Area | Planned Change | Contract / Notes |
+| :--- | :--- | :--- |
+| **IPFS Storage** | Replace local `uploads/` disk storage with real IPFS upload/pinning | `POST /submit` response adds `"before_cid": string, "after_cid": string` |
+| **GPS Cross-Check** | Check distance between before/after GPS coordinates alongside AI scene similarity | Flags large unexplained location jumps |
+| **Multi-Validator DPoS** | Randomly assign $N$ validators (e.g., 3) and aggregate majority/threshold consensus | `GET /validator/queue` adds `assigned_validators`, `votes`; `POST /validator/review` adds `consensus_status` (`pending \| approved \| rejected`) |
+| **Slashing Trigger** | Penalize validators when an approved submission is later proven fraudulent | Internal `POST /blockchain/slash` (`{ "validator_id", "submission_id" }`) + reputation update |
+| **Redemption** | Real offer catalog and CleanTO balance deduction | `GET /redeem/offers`, `POST /redeem` (`{ "user_id", "offer_id" }` → `{ "success", "new_balance" }`) |
+| **Threshold Re-Tuning** | Re-tune `pass` / `flagged_review` / `fail` bands | Coordinated with AI Engineer once fine-tuned YOLOv8/TACO `cleanup_score` lands |
