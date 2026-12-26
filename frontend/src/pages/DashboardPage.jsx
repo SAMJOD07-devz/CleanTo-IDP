@@ -19,20 +19,8 @@ import {
 } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import StatCounter from "../components/StatCounter";
-import { getUserBalance, getSubmissions, BACKEND_URL } from "../api";
+import { getUserBalance, getSubmissions, resolveImageUrl } from "../api";
 import { MOCK_USER, MOCK_SUBMISSIONS, MOCK_EARNINGS_SERIES } from "../data/mockData";
-
-function resolveThumb(path, fallbackUrl) {
-  if (!path) return fallbackUrl;
-  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:") || path.startsWith("blob:")) {
-    return path;
-  }
-  if (path.startsWith("/")) {
-    return `${BACKEND_URL}${path}`;
-  }
-  const filename = path.split(/[\/\\]/).pop();
-  return `${BACKEND_URL}/uploads/${filename}`;
-}
 
 export default function DashboardPage({ balance: parentBalance }) {
   const [balance, setBalance] = useState(parentBalance || 0);
@@ -70,8 +58,8 @@ export default function DashboardPage({ balance: parentBalance }) {
           verdict: s.verdict || "pass",
           reward: (s.verdict === "pass" || s.verdict === "approved_by_validator") ? Math.floor(Number(s.cleanup_score || s.similarity_score || 40)) : 0,
           status: s.verdict === "pass" ? "Committed (On-Chain)" : s.verdict === "flagged_review" ? "Pending Validator" : s.verdict === "approved_by_validator" ? "Co-signed (On-Chain)" : "Rejected",
-          beforeThumb: resolveThumb(s.before_path, "https://images.unsplash.com/photo-1618477461853-cf6ed80faba5?auto=format&fit=crop&w=600&q=80"),
-          afterThumb: resolveThumb(s.after_path, "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=600&q=80"),
+          beforeThumb: resolveImageUrl(s.before_cid || s.before_path, "https://images.unsplash.com/photo-1618477461853-cf6ed80faba5?auto=format&fit=crop&w=600&q=80"),
+          afterThumb: resolveImageUrl(s.after_cid || s.after_path, "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=600&q=80"),
           txRef: s.tx_hash ? `${s.tx_hash.substring(0, 16)}...` : `0x${(s.submission_id || "sub_000").replace(/[^a-f0-9]/gi, "").padEnd(16, "f")}...`,
           notes: `Verified via CleanTO Multi-Signal Pipeline. Verdict: ${s.verdict}`,
         }));

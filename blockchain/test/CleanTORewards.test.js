@@ -59,4 +59,91 @@ describe("CleanTORewards Contract", function () {
     await contract.connect(recorder).recordCleanup(contributor.address, score);
     expect(await contract.balanceOf(contributor.address)).to.equal(score);
   });
+
+  // -----------------------------------------------------------------
+  // Phase 3: DPoS Staking, Slashing, Consensus Recording & Redemption
+  // -----------------------------------------------------------------
+
+  it("should lock validator CleanTO via stake() and release via unstake()", async function () {
+    await contract.recordCleanup(recorder.address, 100);
+    expect(await contract.balanceOf(recorder.address)).to.equal(100);
+
+    await expect(contract.stake(recorder.address, 40))
+      .to.emit(contract, "ValidatorStaked")
+      .withArgs(recorder.address, 40, 40, 100, (val) => val > 0);
+
+    expect(await contract.balanceOf(recorder.address)).to.equal(60);
+    const [staked, rep, slashes, registered] = await contract.getValidator(recorder.address);
+    expect(staked).to.equal(40);
+    expect(rep).to.equal(100);
+    expect(slashes).to.equal(0);
+    expect(registered).to.equal(true);
+
+    await contract.unstake(recorder.address, 15);
+    expect(await contract.balanceOf(recorder.address)).to.equal(75);
+    const [stakedAfter] = await contract.getValidator(recorder.address);
+    expect(stakedAfter).to.equal(25);
+  });
+
+  it("should revert stake() if validator has insufficient balance", async function () {
+    await expect(
+      contract.stake(recorder.address, 50)
+    ).to.be.revertedWith("CleanTORewards: insufficient balance to stake");
+  });
+
+  it("should forfeit stake and reduce reputation on slash()", async function () {
+    await contract.recordCleanup(recorder.address, 100);
+    await contract.stake(recorder.address, 50);
+
+    await expect(contract.slash(recorder.address, 30, "sub_fraud_01"))
+      .to.emit(contract, "ValidatorSlashed")
+      .withArgs(recorder.address, 30, "sub_fraud_01", 75, (val) => val > 0);
+
+    const [staked, rep, slashes] = await contract.getValidator(recorder.address);
+    expect(staked).to.equal(20);
+    expect(rep).to.equal(75);
+    expect(slashes).to.equal(1);
+
+    // Passing 0 slashes remaining stake
+    await contract.slash(recorder.address, 0, "sub_fraud_02");
+    const [stakedFinal, repFinal, slashesFinal] = await contract.getValidator(recorder.address);
+    expect(stakedFinal).to.equal(0);
+    expect(repFinal).to.equal(50);
+    expect(slashesFinal).to.equal(2);
+  });
+
+  it("should record backend-computed consensus outcomes and prevent duplicate recording", async function () {
+    await expect(
+      contract.recordConsensusOutcome("sub_cons_1", contributor.address, 82, true)
+    )
+      .to.emit(contract, "ConsensusOutcomeRecorded")
+      .withArgs("sub_cons_1", contributor.address, true, 82, (val) => val > 0);
+
+    expect(await contract.balanceOf(contributor.address)).to.equal(82);
+    expect(await contract.submissionApproved("sub_cons_1")).to.equal(true);
+
+    // Rejected consensus should not mint rewards
+    await contract.recordConsensusOutcome("sub_cons_2", contributor.address, 82, false);
+    expect(await contract.balanceOf(contributor.address)).to.equal(82);
+    expect(await contract.submissionApproved("sub_cons_2")).to.equal(false);
+
+    // Duplicate submissionId should revert
+    await expect(
+      contract.recordConsensusOutcome("sub_cons_1", contributor.address, 82, true)
+    ).to.be.revertedWith("CleanTORewards: consensus already recorded");
+  });
+
+  it("should debit user balance on redeemPoints() and revert if insufficient", async function () {
+    await contract.recordCleanup(contributor.address, 60);
+
+    await expect(contract.redeemPoints(contributor.address, 25, "off_transit_1"))
+      .to.emit(contract, "PointsRedeemed")
+      .withArgs(contributor.address, 25, "off_transit_1", 35, (val) => val > 0);
+
+    expect(await contract.balanceOf(contributor.address)).to.equal(35);
+
+    await expect(
+      contract.redeemPoints(contributor.address, 50, "off_expensive")
+    ).to.be.revertedWith("CleanTORewards: insufficient balance to redeem");
+  });
 });

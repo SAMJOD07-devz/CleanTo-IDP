@@ -1,9 +1,8 @@
-# CleanTO AI Verification Service (20% Milestone)
+# CleanTO AI Verification Service (30% Milestone → Phase 3)
 
 **Role:** AI Engineer  
-**Milestone:** 20% Initial IDP Milestone  
 **Lead:** Harshit Mishra (25BCE5013)  
-**Deliverable:** Pre-trained Duplicate and Light-Manipulation Screening via Perceptual Hashing (pHash) & Visual Embeddings.
+**Deliverable:** Perceptual Hashing (pHash/dHash) & CLIP Duplicate Screening, Location-Consistency Check, and Cleanup Scoring (`compute_cleanup_score`).
 
 ---
 
@@ -16,7 +15,8 @@ In community waste cleanup incentivization systems, a major fraud vector is **su
 
 This service implements **Perceptual Hashing (pHash & dHash)** and **visual embedding similarity** to detect these attacks before submissions are passed to the validator consensus or reward layers.
 
-> **Note on Scope:** Fine-tuned YOLOv8 / TACO litter detection and transformation quantification models are explicitly scheduled for later milestones.
+> **Current Scope (30% Milestone):** Duplicate detection (`pHash` + `dHash` + `CLIP`), ISO UTC `submission_time` logging in `submission_hashes.json`, basic CLIP location-consistency check, and a placeholder object-count heuristic for `cleanup_score` are live.  
+> **Phase 3 Scope:** Fine-tuning YOLOv8 on the TACO litter dataset to replace the placeholder `cleanup_score`, evaluating model accuracy, improving location-consistency robustness, and re-tuning verdict thresholds. See [PHASE3_INTEGRATION_PLAN.md](file:///docs/PHASE3_INTEGRATION_PLAN.md) and [PHASE3_WORK_DISTRIBUTION.md](file:///docs/PHASE3_WORK_DISTRIBUTION.md).
 
 ---
 
@@ -116,3 +116,12 @@ elif verification["verdict"] == "pass":
     # Once validated, register into the hash store:
     register_submission(submission_id, before_image_path, after_image_path)
 ```
+
+---
+
+## 6. Phase 3 Planned Work (AI Engineer)
+
+1. **Fine-Tune YOLOv8 on TACO:** Train YOLOv8 on the TACO litter dataset to produce a real `cleanup_score` replacing the current pretrained object-count heuristic.
+2. **Model Evaluation Report:** Document precision/recall and accuracy metrics for the project report.
+3. **Robust Location Consistency:** Combine CLIP similarity with structural/background feature matching to reduce false negatives on genuine submissions.
+4. **Threshold Re-Tuning:** Re-test against `sample_images/` plus TACO-derived cases and share updated `pass` / `flagged_review` / `fail` threshold bands with the Backend engineer before multi-validator DPoS finalizes.

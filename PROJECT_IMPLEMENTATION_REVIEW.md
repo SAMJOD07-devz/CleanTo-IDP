@@ -1,10 +1,11 @@
 # CleanTO — Complete Project Implementation & Review Report
 
 > **Project Name:** CleanTO (Decentralized Proof-of-Cleanup Protocol)  
+> **Team:** Saumya GauravKumar Pandya · Vaibhav Bisaria · Harshit Mishra  
+> **Guide:** Prof. Geetha S. — Department/School: SCOPE  
 > **Repository:** `SAMJOD07-devz/CleanTo-IDP`  
 > **Branch:** `develop2`  
-> **Date:** October 2026  
-> **Status:** Fully Integrated, Tested, and Running Locally  
+> **Status:** 30% Milestone Integrated & Verified — Entering Phase 3 (see [PROJECT_STATUS_REPORT.md](file:///docs/PROJECT_STATUS_REPORT.md))  
 
 ---
 
@@ -12,10 +13,10 @@
 
 **CleanTO** is an end-to-end civic infrastructure platform that transforms physical municipal waste cleanup into cryptographic, verifiable on-chain environmental impact. By pairing computer vision with decentralized consensus, the system prevents "greenwashing" and fraudulent bounty claims through multi-layer verification:
 
-1. **Hardware Telemetry Verification:** Enforces real-time GPS boundary locks and temporal intervals between "Before" and "After" photos to prevent staged cleanups.
-2. **AI-Powered Deduplication & Delta Audit:** Employs perceptual hashing (pHash) and neural embeddings (CLIP) to catch image reuse, alongside YOLOv8 object detection and structural similarity (SSIM) to evaluate true cleanup delta.
-3. **Delegated Proof-of-Stake (DPoS) Validation:** Submissions with borderline AI confidence are escalated to human community validators who stake tokens on their verdicts.
-4. **Instant On-Chain Token Minting:** Verified cleanups automatically trigger gasless, smart contract-backed minting of non-speculative CleanTO reward points.
+1. **AI-Powered Deduplication & Delta Audit:** Employs perceptual hashing (pHash/dHash) and neural embeddings (CLIP) to catch image reuse and check location consistency, alongside a `cleanup_score` heuristic (to be replaced by a fine-tuned YOLOv8/TACO model in Phase 3).
+2. **Validator Review (Single-Reviewer Live → DPoS in Phase 3):** Submissions with borderline AI confidence are routed to `flagged_review` for human review; Phase 3 expands this to randomized multi-validator DPoS consensus with staking and slashing.
+3. **On-Chain Token Minting:** Approved cleanups trigger smart contract-backed `recordCleanup` calls to credit non-speculative CleanTO reward points.
+4. **Phase 3 Additions (Planned):** Real IPFS storage (replacing local disk uploads), GPS distance cross-checks, fine-tuned YOLOv8/TACO scoring, full DPoS staking/slashing, and backend-wired redemption endpoints.
 
 ---
 
@@ -23,27 +24,27 @@
 
 ```mermaid
 graph TD
-    User([Citizen Contributor]) -->|1. Capture Before / After Photos| FE[React 18 + Vite Frontend]
-    FE -->|2. POST /api/submissions| Flask[Flask REST API :5000]
+    User([Citizen Contributor]) -->|1. Upload Before / After Photos| FE[React 18 + Vite Frontend :3000]
+    FE -->|2. POST /submit| Flask[Flask REST API :5000]
     
     subgraph AI Service Engine
-        Flask -->|3. Validate Image Hashes| AI[AI Service :5001 / CLI]
-        AI -->|pHash + CLIP| Dup[Deduplication Engine]
-        AI -->|YOLOv8 + SSIM| Delta[Cleanup Delta Evaluator]
+        Flask -->|3. check_duplicate & cleanup_score| AI[ai-service/duplicate_detector.py]
+        AI -->|pHash + dHash + CLIP| Dup[Deduplication & Location Check]
+        AI -->|Object-Count Heuristic → YOLOv8/TACO in Phase 3| Delta[Cleanup Score Evaluator]
         Dup --> Hashes[(submission_hashes.json)]
     end
 
     subgraph Consensus & Database
-        Flask --> DB[(SQLite Database)]
-        Flask -->|Borderline Cases| DPoS[Validator Delegation Queue]
+        Flask --> DB[(SQLite: cleanto.db)]
+        Flask -->|Borderline Cases: flagged_review| DPoS[Validator Queue / Phase 3 DPoS]
     end
 
     subgraph Blockchain Layer
-        Flask -->|4. Reward Trigger| NodeSvc[Contract Microservice :8546]
-        NodeSvc -->|Ethers.js / Hardhat| Contract[CleanTO ERC-20 Smart Contract]
+        Flask -->|4. recordCleanup| NodeSvc[Contract Microservice :8546]
+        NodeSvc -->|Ethers.js / Hardhat| Contract[CleanTOReward / CleanTORewards]
     end
 
-    Contract -->|5. Mint CleanTO Tokens| Wallet[User Civic Wallet]
+    Contract -->|5. Credit CleanTO Points| Wallet[User Balance]
 ```
 
 ---
@@ -51,36 +52,32 @@ graph TD
 ## 3. Comprehensive Implementation History (From Start to Present)
 
 ### Phase 1 — Blockchain & Smart Contract Foundation
-- **CleanTO Token Contract (`CleanTOToken.sol`):** ERC-20 utility token representing verified municipal remediation units. Includes gas-sponsored minting restricted to authorized system verifier keys.
-- **Contract Service (`scripts/contract_service.js`):** Lightweight Node.js microservice running on port `8546` that exposes HTTP endpoints for checking wallet balances, queuing minting transactions, and listening to block confirmations.
-- **Local Hardhat Testnet:** Automated migration scripts and mock consortium signers.
+- **CleanTO Reward Contracts (`CleanTOReward.sol`, `CleanTORewards.sol`):** On-chain utility reward ledger with `recordCleanup` and balance view functions (`getBalance` / `balanceOf`).
+- **Contract Service (`blockchain/scripts/contract_service.js`):** Lightweight Node.js microservice running on port `8546` that exposes HTTP endpoints for checking balances and recording cleanups on the local Hardhat testnet.
+- **Python Bridge (`blockchain/blockchain_bridge.py`, `backend/blockchain_service.py`):** Connects Flask backend approvals to the contract microservice.
 
 ### Phase 2 — Multi-Modal AI Verification Service
-- **Perceptual Deduplication (`ai-service/duplicate_detector.py`):**
-  - **pHash (Perceptual Hash):** Fast Hamming-distance screening (detects re-uploaded or compressed images).
-  - **Neural Embeddings:** CLIP-based cosine similarity to detect cropped, flipped, or color-manipulated images.
-  - **Dynamic Hash Registry (`submission_hashes.json`):** Persistent audit log containing hashes, filenames, and ISO UTC timestamps.
-- **Cleanup Delta Evaluator (`ai-service/evaluator.py`):**
-  - YOLOv8 waste detection model identifying bottles, cans, plastic bags, and debris volume.
-  - Contour analysis and Structural Similarity Index (SSIM) comparing pre-cleanup and post-cleanup frames.
+- **Perceptual Deduplication & Scoring (`ai-service/duplicate_detector.py`):**
+  - **pHash & dHash:** Fast Hamming-distance screening (detects re-uploaded, cropped, or compressed images).
+  - **Neural Embeddings (CLIP):** Cosine similarity for near-duplicate screening and basic before/after location consistency.
+  - **Cleanup Score (`compute_cleanup_score`):** Currently uses a pretrained object-count heuristic (scheduled for replacement by a fine-tuned YOLOv8/TACO model in Phase 3).
+  - **Dynamic Hash Registry (`submission_hashes.json`):** Persistent audit log containing hashes, filenames, and ISO UTC timestamps (`submission_time`).
 
-### Phase 3 — Backend API & Data Integrity Layer
-- **Flask REST API (`backend/app.py`):** Modular blueprints for authentication, submissions, validation workflows, leaderboard, and analytics.
-- **Database Architecture (`backend/db.py`):** SQLite schema with automatic table migrations covering `users`, `submissions`, `validations`, `validator_stakes`, and `token_transactions`.
-- **Anti-Fraud Security Controls:**
-  - Hardware GPS distance radius matching against target zone.
-  - Minimum time duration enforcement between initial photo and completion photo.
-  - Role-Based Access Control (Contributor vs. Validator vs. Admin).
+### Phase 3 (Current 30% Backend & Validator Flow) — Backend API & Data Integrity Layer
+- **Flask REST API (`backend/app.py`):** Endpoints for `/submit`, `/submissions`, `/submissions/<id>`, `/validator/queue`, `/validator/review`, `/users/<id>/balance`, `/uploads/<filename>`, and `/health`.
+- **Database Architecture (`backend/db.py`):** SQLite schema (`cleanto.db`) covering `users` and `submissions` with automatic column migration checks.
+- **Single-Reviewer Validator Flow:** Borderline submissions (`flagged_review`) are queued for human review; approval triggers on-chain `recordCleanup` and credits user balance. *(Multi-validator DPoS consensus, staking, slashing, IPFS storage, and GPS checks are scoped for Phase 3 — see [docs/PROJECT_STATUS_REPORT.md](file:///docs/PROJECT_STATUS_REPORT.md)).*
 
-### Phase 4 — Frontend Web Application
-- **Stack:** React 18, Vite, Tailwind CSS, Framer Motion, Lucide Icons, React Router.
+### Phase 4 (30% Frontend) — Frontend Web Application
+- **Stack:** React 18, Vite, Tailwind CSS, Framer Motion, Three.js / React Three Fiber, Lucide Icons, React Router.
 - **Design System:** "Audited Ledger" aesthetic featuring warm civic tones (Cream `#F7F5F0`, Charcoal `#171717`, Coral Orange `#E84C32`, Olive `#4D5737`).
 - **Pages & Modules:**
-  - **Landing Page (`LandingPage.jsx`):** Interactive hero with real before/after proof slider, live counters, 5-step verification workflow, and recent audited ledger entries.
-  - **Citizen Submission Wizard (`SubmitCleanup.jsx`):** Multi-step upload with real-time EXIF/GPS coordinate extraction and camera capture.
-  - **Validator Staking Portal (`ValidatorPortal.jsx`):** Community queue for reviewing escalated cleanups, voting with staked tokens, and earning validation fees.
-  - **Public Explorer (`Explorer.jsx`):** Transparent audit ledger of all completed cleanups, hash proofs, and transaction IDs.
-  - **Dev Drawer (`DevDrawer.jsx`):** Fast debugging tools (toggle mock mode, fast-forward time, replay intro, inspect active state).
+  - **Landing Page (`LandingPage.jsx`):** Interactive hero with real before/after proof comparison, live counters, 5-step verification workflow, and recent audited ledger entries.
+  - **Submit Page (`SubmitPage.jsx`):** Before/after photo upload wired to `POST /submit`.
+  - **Validator Dashboard (`ValidatorPage.jsx`):** Live queue wired to `GET /validator/queue` and `POST /validator/review` (to be expanded for multi-validator DPoS in Phase 3).
+  - **User Dashboard (`DashboardPage.jsx`):** Real CleanTO balance and submission history via `GET /users/<id>/balance` and `GET /submissions`.
+  - **Redemption Page (`RedeemPage.jsx`) & About Page (`AboutPage.jsx`):** UI currently using mock offer data (backend wiring planned for Phase 3).
+  - **Dev Drawer (`DevDrawer.jsx`) & 3D Intro (`IntroScene.jsx`):** Debugging tools and interactive WebGL intro sequence.
 
 ---
 

@@ -1,13 +1,37 @@
-# CleanTO — Frontend Client Application (PRD v1.0 Aligned)
+# CleanTO — Frontend Client Application (30% Milestone → Phase 3)
 
-> **Role Responsibility:** Engineer B (Frontend & Blockchain)  
+> **Role Responsibility:** Frontend & Blockchain Engineer  
 > **Project:** CleanTO Ecosystem — AI-Powered Waste Cleanup Verification and Blockchain Reward System  
 > **Team:** Saumya GauravKumar Pandya (25BCE5069), Vaibhav Bisaria (25BCE1975), Harshit Mishra (25BCE5013)  
-> **Integration Partners:** Engineer A (Backend API & Database), Engineer C (AI Verification Service)
+> **Guide:** Prof. Geetha S. (SCOPE)
 
 ---
 
-## 1. Overview & PRD Alignment
+## 0. Current Implementation (30% Milestone) & Phase 3 Tasks
+
+### Live Today (30% Milestone)
+- **Stack:** React 18, Vite, Tailwind CSS, Framer Motion, Three.js / React Three Fiber, Lucide Icons.
+- **Run locally:** `npm install && npm run dev` (serves on `http://localhost:3000`, targeting Flask backend on `http://localhost:5000`).
+- **Actual Pages (`src/pages/`):**
+  - `LandingPage.jsx` — Hero with interactive before/after cleanup proof, live stats, 5-step workflow, and recent ledger entries.
+  - `SubmitPage.jsx` — Before/after image upload wired to `POST /submit`.
+  - `DashboardPage.jsx` — Real CleanTO balance and submission history via `GET /users/<id>/balance` and `GET /submissions`.
+  - `ValidatorPage.jsx` — Single-reviewer queue wired to `GET /validator/queue` and `POST /validator/review`.
+  - `RedeemPage.jsx` — Redemption catalog UI (currently using mock offer data in `src/data/mockData.js`).
+  - `AboutPage.jsx` — Project overview and architecture details.
+- **Key Components (`src/components/`):** `IntroScene.jsx` (3D WebGL plastic-to-bin intro), `DevDrawer.jsx` / `DevPanel.jsx`, `Navbar.jsx`, `Footer.jsx`, `StatCounter.jsx`, `Toast.jsx`.
+- **API Client (`src/api.js`):** `submitCleanup`, `getValidatorQueue`, `submitValidatorReview`, `getUserBalance`, `getSubmissions`, `getSubmission`.
+
+### Planned for Phase 3
+1. **Validator Dashboard (`ValidatorPage.jsx`):** Display all assigned validators (`assigned_validators`), each validator's individual vote (`votes`), and `consensus_status` (`pending | approved | rejected`) instead of a single approve/reject button.
+2. **Redemption Wiring (`RedeemPage.jsx`):** Wire to real backend endpoints `GET /redeem/offers` and `POST /redeem`, replacing mock offer data.
+3. **IPFS Image Support:** Support IPFS-hosted URLs/CIDs (`before_cid`, `after_cid`) in image display components.
+4. **Stretch Goal:** Continue refining `IntroScene.jsx` only if the functional DPoS, IPFS, and redemption work above is on track.
+5. See [PHASE3_INTEGRATION_PLAN.md](file:///docs/PHASE3_INTEGRATION_PLAN.md) and [PHASE3_WORK_DISTRIBUTION.md](file:///docs/PHASE3_WORK_DISTRIBUTION.md).
+
+---
+
+## 1. PRD Overview & Alignment
 
 CleanTO enables community waste cleanups through a fraud-resistant, verified workflow. Contributors upload before and after photos with GPS and timestamps, verified via AI and a Delegated Proof of Stake (DPoS) validator network, recorded on a permissioned ledger, and rewarded with non-speculative **CleanTO utility points**.
 
@@ -46,7 +70,9 @@ CleanTO enables community waste cleanups through a fraud-resistant, verified wor
 
 ---
 
-## 4. Frontend Architecture & Screen Hierarchy
+## 4. Target PRD Screen Hierarchy (Reference)
+
+*Note: See Section 0 for the currently implemented `src/pages/*.jsx` and `src/api.js` files. The structure below reflects the full PRD v1.0 target:*
 
 ```text
 frontend/
@@ -75,6 +101,8 @@ frontend/
 ---
 
 ## 5. Submission API Contract (Frontend ↔ Backend)
+
+*Note: Currently implemented in `src/api.js` against `POST /submit` and `GET /submissions/<id>`. Phase 3 extends `POST /submit` with `before_cid` / `after_cid` and `GET /validator/queue` with `assigned_validators` / `votes` (see [PHASE3_INTEGRATION_PLAN.md](file:///docs/PHASE3_INTEGRATION_PLAN.md)).*
 
 ### Upload Endpoint
 - **URL:** `POST /api/v1/submissions`
